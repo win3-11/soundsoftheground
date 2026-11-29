@@ -41,18 +41,91 @@
   }
 
   /* ---------------------------------------------
+     Визуализатор по реальному звуку (Web Audio)
+     --------------------------------------------- */
+
+  var audioCtx = null;
+  var analyser = null;
+  var freqData = null;
+  var eqBars = null;
+  var eqFrame = null;
+  var eqLive = false;
+
+  function startVisualizer() {
+    // Если поток пришлось перезапустить без CORS, Web Audio его не прочитает
+    // и звук станет тихим — тогда остаёмся на CSS-анимации.
+    if (eqLive || reduceMotion || corsRetried) return;
+
+    if (!eqBars) eqBars = $$("[data-eq] .eq__bar");
+    if (!eqBars.length) return;
+
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+
+      if (!audioCtx) {
+        audioCtx = new Ctx();
+        var source = audioCtx.createMediaElementSource(audio);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.8;
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+        source.connect(analyser);
+        analyser.connect(audioCtx.destination);
+      }
+
+      if (audioCtx.state === "suspended") audioCtx.resume();
+
+      eqLive = true;
+      body.classList.add("is-eq-live");
+      if (!eqFrame) eqFrame = requestAnimationFrame(renderEq);
+    } catch (err) {
+      // Web Audio не завёлся — остаёмся на CSS-анимации, звук не страдает.
+      eqLive = false;
+    }
+  }
+
+  function renderEq() {
+    if (!eqLive) {
+      eqFrame = null;
+      return;
+    }
+
+    eqFrame = requestAnimationFrame(renderEq);
+    analyser.getByteFrequencyData(freqData);
+
+    var step = freqData.length / eqBars.length;
+
+    for (var i = 0; i < eqBars.length; i++) {
+      var raw = freqData[Math.floor(i * step)] || 0;
+      eqBars[i].style.height = (6 + (raw / 255) * 94).toFixed(1) + "%";
+    }
+  }
+
+  function stopVisualizer() {
+    eqLive = false;
+    body.classList.remove("is-eq-live");
+    if (eqFrame) cancelAnimationFrame(eqFrame);
+    eqFrame = null;
+  }
+
+  /* ---------------------------------------------
      Player
      --------------------------------------------- */
 
   var audio = new Audio();
   audio.preload = "none";
   audio.setAttribute("playsinline", "");
+  // Нужно для визуализатора: Web Audio читает поток только с CORS.
+  // Станция отдаёт Access-Control-Allow-Origin: *, поэтому это безопасно.
+  audio.crossOrigin = "anonymous";
 
   var streamStarted = false;
   var watchdog = null;
   var muted = false;
   var volume = CONFIG.defaultVolume != null ? CONFIG.defaultVolume : 0.8;
   var lastTrack = "";
+  var corsRetried = false;
 
   var playButtons = $$("[data-play]");
   var trackNodes = $$("[data-track]");
@@ -63,6 +136,16 @@
   var volumeInput = $("[data-volume]");
   var volumeValue = $("[data-volume-value]");
   var muteButton = $("[data-mute]");
+  var listenersWrap = $("[data-listeners-wrap]");
+  var listenersNode = $("[data-listeners]");
+  var peakNode = $("[data-peak]");
+  var djWrap = $("[data-dj-wrap]");
+  var djNode = $("[data-dj]");
+  var coverNode = $("[data-cover]");
+  var nextWrap = $("[data-next]");
+  var nextNode = $("[data-next-track]");
+  var shareButton = $("[data-share]");
+  var shareLabel = $("[data-share-label]");
 
   function readStored(key) {
     try {
@@ -82,15 +165,15 @@
 
   function setStatus(state) {
     var labels = {
-      live: "Live",
-      idle: "Live",
-      loading: "Подключение",
+      live: "В эфире",
+      idle: "В эфире",
+      loading: "Настройка",
       error: "Нет сигнала"
     };
     statusNodes.forEach(function (node) {
       node.setAttribute("data-status", state);
       var text = $("[data-status-text]", node);
-      if (text) text.textContent = labels[state] || "Live";
+      if (text) text.textContent = labels[state] || "В эфире";
     });
   }
 
@@ -136,6 +219,12 @@
     if ("mediaSession" in navigator) {
       navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
     }
+
+    if (isPlaying) {
+      startVisualizer();
+    } else {
+      stopVisualizer();
+    }
   }
 
   function showError(kind) {
@@ -146,8 +235,8 @@
     if (errorTextNode) {
       errorTextNode.textContent =
         kind === "mixed"
-          ? "Браузер блокирует поток на HTTPS-странице. Откройте"
-          : "Поток не отвечает. Попробуйте ещё раз или откройте";
+          ? "Браузер блокирует сигнал на HTTPS-странице. Откройте"
+          : "Сигнал потерян. Попробуйте ещё раз или откройте";
     }
     setStatus("error");
   }
@@ -240,15 +329,191 @@
   });
 
   audio.addEventListener("error", function () {
+    // CORS нужен визуализатору. Если именно он помешал загрузке —
+    // один раз пробуем без него: звук важнее красивых полосок.
+    if (audio.crossOrigin && !corsRetried) {
+      corsRetried = true;
+      audio.removeAttribute("crossorigin");
+      playLive();
+      return;
+    }
     if (streamStarted) showError();
   });
+
+  /* ---------------------------------------------
+     Данные станции: слушатели, DJ, очередь, обложка
+     --------------------------------------------- */
+
+  function setStatValue(node, value) {
+    if (node) node.textContent = String(value);
+  }
+
+  function updateCover(img) {
+    if (!coverNode) return;
+
+    var fallback = new URL("assets/img/cover.png", window.location.href).href;
+
+    if (!img || /nocover/i.test(img)) {
+      if (coverNode.src !== fallback) coverNode.src = fallback;
+      return;
+    }
+
+    var url = /^https?:/i.test(img)
+      ? img
+      : "https://myradio24.com/" + String(img).replace(/^\/+/, "");
+
+    if (coverNode.src !== url) coverNode.src = url;
+  }
+
+  function updateStation(data) {
+    if (!data) return;
+
+    if (typeof data.listeners === "number") {
+      var listeners = data.listeners;
+      // plisteners — пик прослушиваний; изредка станция отдаёт его меньше
+      // текущего значения, поэтому страхуемся, чтобы не было «8 / 4».
+      var peak = Math.max(
+        Number(data.plisteners) || 0,
+        listeners
+      );
+
+      setStatValue(listenersNode, listeners);
+      setStatValue(peakNode, peak);
+
+      // В панели myradio24 есть переключатель «скрывать слушателей».
+      if (listenersWrap) {
+        listenersWrap.hidden = String(data.hidelisteners) === "1";
+      }
+    }
+
+    if (data.djname) {
+      setStatValue(djNode, decodeEntities(data.djname));
+      if (djWrap) djWrap.hidden = false;
+    }
+
+    var upcoming =
+      Array.isArray(data.nextsongs) && data.nextsongs.length
+        ? cleanTrackTitle(data.nextsongs[0].song)
+        : "";
+
+    if (nextWrap && nextNode) {
+      if (upcoming) {
+        nextNode.textContent = upcoming;
+        nextWrap.hidden = false;
+      } else {
+        nextWrap.hidden = true;
+      }
+    }
+
+    updateCover(data.img);
+  }
+
+  /* ---------------------------------------------
+     Поделиться текущим треком
+     --------------------------------------------- */
+
+  function flashShare() {
+    if (!shareLabel) return;
+    clearTimeout(flashShare.timer);
+    shareLabel.textContent = "Скопировано";
+    flashShare.timer = setTimeout(function () {
+      shareLabel.textContent = "Поделиться";
+    }, 1800);
+  }
+
+  function shareTrack() {
+    var title = lastTrack || CONFIG.defaultTrack || "S0uNd5 0f 7he Gr0unD";
+    var text = "Ловлю " + title + " на пиратской волне S0uNd5 0f 7he Gr0unD";
+    var url = window.location.href.split("#")[0];
+
+    if (navigator.share) {
+      navigator.share({ title: "S0uNd5 0f 7he Gr0unD", text: text, url: url })
+        .catch(function () {});
+      return;
+    }
+
+    var payload = text + " — " + url;
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(payload).then(flashShare, flashShare);
+      return;
+    }
+
+    try {
+      var area = doc.createElement("textarea");
+      area.value = payload;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      doc.body.appendChild(area);
+      area.select();
+      doc.execCommand("copy");
+      doc.body.removeChild(area);
+    } catch (err) {
+      /* не смогли — молча выходим */
+    }
+    flashShare();
+  }
+
+  // Кнопки на наушниках, экране блокировки и в системном плеере.
+  function setupMediaSession() {
+    if (!("mediaSession" in navigator) || !navigator.mediaSession.setActionHandler) {
+      return;
+    }
+
+    var actions = {
+      play: function () {
+        if (audio.paused) playLive();
+      },
+      pause: function () {
+        if (!audio.paused) audio.pause();
+      },
+      stop: function () {
+        audio.pause();
+      }
+    };
+
+    Object.keys(actions).forEach(function (name) {
+      try {
+        navigator.mediaSession.setActionHandler(name, actions[name]);
+      } catch (err) {
+        /* действие не поддерживается в этом браузере */
+      }
+    });
+  }
 
   /* ---------------------------------------------
      Track title + metadata
      --------------------------------------------- */
 
+  // myradio24 отдаёт названия с HTML-сущностями: "&amp;", "&#039;".
+  // Декодируем вручную, чтобы не вставлять чужую строку как HTML.
+  function decodeEntities(value) {
+    if (!value || value.indexOf("&") === -1) return value;
+
+    var named = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+    return value.replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, function (match, code) {
+      if (code.charAt(0) === "#") {
+        var num =
+          code.charAt(1).toLowerCase() === "x"
+            ? parseInt(code.slice(2), 16)
+            : parseInt(code.slice(1), 10);
+        try {
+          return isFinite(num) ? String.fromCodePoint(num) : match;
+        } catch (err) {
+          return match;
+        }
+      }
+      var swap = named[code.toLowerCase()];
+      return swap != null ? swap : match;
+    });
+  }
+
   function cleanTrackTitle(title) {
-    var clean = (title || "").replace(/\s+/g, " ").trim();
+    var clean = decodeEntities(title || "")
+      .replace(/\s+/g, " ")
+      .trim();
     // Shoutcast часто отдаёт "Unknown - Название", если исполнитель не указан.
     clean = clean.replace(/^unknown\s*[-–—]\s*/i, "");
     return clean;
@@ -265,17 +530,22 @@
       node.setAttribute("title", clean);
     });
 
+    // Трек видно во вкладке и в истории браузера, даже если сайт свёрнут.
+    doc.title = clean + " — " + (CONFIG.stationName || "S0uNd5 0f 7he Gr0unD");
+
     if ("mediaSession" in navigator) {
       try {
         navigator.mediaSession.metadata = new window.MediaMetadata({
           title: clean,
           artist: CONFIG.stationName || "S0uNd5 0f 7he Gr0unD",
-          album: "Габба-радио · 24/7",
+          album: "Пиратское габба-радио · 24/7",
           artwork: [
             {
-              src: new URL("assets/img/cover.png", window.location.href).href,
-              sizes: "1920x1080",
-              type: "image/png"
+              src:
+                coverNode && coverNode.src
+                  ? coverNode.src
+                  : new URL("assets/img/cover.png", window.location.href).href,
+              sizes: "512x512"
             }
           ]
         });
@@ -291,6 +561,37 @@
   function scheduleMetadata(delay) {
     clearTimeout(metadataTimer);
     metadataTimer = setTimeout(connectMetadata, delay);
+  }
+
+  // myradio24 отдаёт статус станции обычным JSON с разрешённым CORS,
+  // поэтому здесь достаточно fetch — ни JSONP, ни прокси не нужны.
+  function pollMyradio24() {
+    if (!CONFIG.metadataUrl) return;
+
+    var sep = CONFIG.metadataUrl.indexOf("?") === -1 ? "?" : "&";
+
+    fetch(CONFIG.metadataUrl + sep + "_=" + Date.now(), { cache: "no-store" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("status " + response.status);
+        return response.json();
+      })
+      .then(function (data) {
+        if (data) {
+          var song =
+            data.song ||
+            [data.artist, data.songtitle].filter(Boolean).join(" - ");
+          var before = lastTrack;
+          // "-" и пустые строки — заглушки, когда трек не определился.
+          if (song && song !== "-") setTrack(song);
+          if (lastTrack !== before) loadRecent();
+          updateStation(data);
+          setStatus(Number(data.online) === 1 ? "live" : "idle");
+        }
+        scheduleMetadata(15000);
+      })
+      .catch(function () {
+        scheduleMetadata(30000);
+      });
   }
 
   // Shoutcast отдаёт статистику с поддержкой JSONP: обычный fetch упрётся
@@ -352,6 +653,11 @@
     if (!CONFIG.metadataUrl) return;
     if (isMixedContent(CONFIG.metadataUrl)) return;
 
+    if (CONFIG.metadataType === "myradio24") {
+      pollMyradio24();
+      return;
+    }
+
     if (CONFIG.metadataType === "shoutcast") {
       pollShoutcast();
       return;
@@ -396,9 +702,11 @@
   var mixesRoot = $("[data-mixes]");
   var mixNodes = [];
 
-  function formatTime(unix) {
+  function formatTime(value) {
+    // myradio24 отдаёт время строкой "21:57:57", Shoutcast — unix-таймштампом.
+    if (typeof value === "string") return value.slice(0, 5);
     try {
-      return new Date(unix * 1000).toLocaleTimeString([], {
+      return new Date(value * 1000).toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit"
       });
@@ -422,8 +730,21 @@
       .then(function (res) {
         return res.ok ? res.json() : [];
       })
-      .then(function (items) {
-        if (!Array.isArray(items) || !items.length) return;
+      .then(function (raw) {
+        // Shoutcast отдаёт готовый массив, myradio24 — весь status.json,
+        // где история лежит в songs (старые сначала, последний — текущий).
+        var items = Array.isArray(raw)
+          ? raw
+          : raw && Array.isArray(raw.songs)
+          ? raw.songs
+              .slice()
+              .reverse()
+              .map(function (item) {
+                return { title: item.song, playedat: item.time };
+              })
+          : [];
+
+        if (!items.length) return;
         recentList.textContent = "";
 
         // items[0] — трек, который играет сейчас, он уже показан в плеере,
@@ -748,5 +1069,19 @@
     if (href) link.href = href;
   });
 
+  if (shareButton) shareButton.addEventListener("click", shareTrack);
+  setupMediaSession();
+
+  // PWA: офлайн-оболочка и запуск с домашнего экрана.
+  // На file:// и в старых браузерах service worker просто не регистрируется.
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js").catch(function () {
+        /* регистрация не критична для работы плеера */
+      });
+    });
+  }
+
   connectMetadata();
+  loadRecent();
 })();

@@ -3,26 +3,22 @@
    Меняйте только этот файл, если ссылки обновятся.
    ========================================================= */
 
-
 window.SOTG_CONFIG = {
-  // HTTPS-прокси (Cloudflare Worker) — нужен, потому что GitHub Pages
-  // открывается по HTTPS, а сам поток отдаётся только по HTTP.
-  // Код прокси: deploy/cloudflare-worker.js
-  streamUrl: "https://sotg-stream.vadym1608.workers.dev/stream",
+  // Поток от myradio24, сразу по HTTPS — прокси больше не нужен.
+  streamUrl: "https://listen1.myradio24.com/winhera23",
 
-  // Публичная статистика Shoutcast: название трека, битрейт, слушатели.
-  // Сайт забирает её через JSONP (callback=...), поэтому CORS не нужен.
-  metadataUrl: "https://sotg-stream.vadym1608.workers.dev/stats?sid=1&json=1",
-  metadataType: "shoutcast",
+  // Статус станции: название трека, слушатели, битрейт.
+  // Отдаётся обычным JSON с разрешённым CORS, поэтому читается напрямую.
+  metadataUrl: "https://myradio24.com/users/winhera23/status.json",
+  metadataType: "myradio24",
 
-  // История эфира (последние ~10 треков). Тот же воркер, обычный fetch:
-  // воркер уже отдаёт Access-Control-Allow-Origin: *.
-  playedUrl: "https://sotg-stream.vadym1608.workers.dev/played?sid=1&type=json",
+  // История эфира — тот же status.json, массив songs.
+  playedUrl: "https://myradio24.com/users/winhera23/status.json",
 
-  // Запасная ссылка, если прямой поток не открывается.
-  fallbackPlayerUrl: "https://sotg-stream.vadym1608.workers.dev/stream",
+  // Запасная ссылка, если основной поток не открывается.
+  fallbackPlayerUrl: "https://listen1.myradio24.com/winhera23",
 
   stationName: "S0uNd5 0f 7he Gr0unD",
-  defaultTrack: "S0uNd5 0f 7he Gr0unD — эфир 24/7",
+  defaultTrack: "S0uNd5 0f 7he Gr0unD — пиратский эфир 24/7",
   defaultVolume: 0.8
 };

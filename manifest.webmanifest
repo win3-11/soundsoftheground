@@ -1,0 +1,33 @@
+{
+  "name": "S0uNd5 0f 7he Gr0unD — пиратское габба-радио 24/7",
+  "short_name": "S0uNd5",
+  "description": "Пиратская габба-радиостанция из Доброграда: хардкор-техно 24/7, без лицензии и городской вышки.",
+  "lang": "ru",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0b0a08",
+  "theme_color": "#0b0a08",
+  "categories": ["music", "entertainment"],
+  "icons": [
+    {
+      "src": "assets/img/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/img/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/img/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

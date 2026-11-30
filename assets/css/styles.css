@@ -975,10 +975,10 @@ body.is-playing .panel__video {
 
 .panel__eq {
   width: min(420px, 34vw);
-  height: 96px;
+  height: 200px;
   display: flex;
   align-items: flex-end;
-  gap: 5px;
+  gap: 8px;
 }
 
 .eq {

@@ -98,7 +98,10 @@
 
     for (var i = 0; i < eqBars.length; i++) {
       var raw = freqData[Math.floor(i * step)] || 0;
-      eqBars[i].style.height = (6 + (raw / 255) * 94).toFixed(1) + "%";
+      var scaled = Math.pow(raw / 300, 0.80) * 1.50;
+      var height = Math.min(200, Math.max(1, scaled * 110));
+
+      eqBars[i].style.height = height.toFixed(1) + "%";
     }
   }
 
